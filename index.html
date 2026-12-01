@@ -941,7 +941,7 @@ function categoryChipsHTML(selected){
   `;
 }
 /* Single place the version lives. Update this and the header follows. */
-const APP_VERSION = 'v3.11.83';
+const APP_VERSION = 'v3.11.84';
 
 let state = {
   suppliers: [], staff: [], roster: {}, rosterNext: {}, timesheet: {}, invoices: {},
@@ -3539,8 +3539,12 @@ function goto(view){
   if(view.name !== state.view.name && (view.name === 'recipeImport' || state.view.name === 'recipeImport')){ state.importPreview = null; state.importRaw = ''; }
   if(!(view.name === 'fnEdit' && view.fid === 'new')){ state.fnDraft = null; state.fnFromDoc = false; }
   // v3.11.42: the function as it was when its form opened, so Save can tell if it was changed elsewhere meanwhile
-  if(view.name === 'fnEdit' && view.fid !== 'new' && !(state.view.name === 'fnEdit' && state.view.fid === view.fid)){ state.fnEditBase = fnSig(findFunction(view.fid)); }
+  if(view.name === 'fnEdit' && view.fid !== 'new' && !(state.view.name === 'fnEdit' && state.view.fid === view.fid)){ state.fnEditBase = fnSig(findFunction(view.fid));
+    /* v3.11.84 (Pluto's roadmap Z14): the form works on its own copy of the function, as a new one does (fnDraft): Cancel and
+       Back leave the function as saved, and a re-read of the functions while he edits (he left The Pass and came back) loses nothing */
+    const f0 = findFunction(view.fid); state.fnEditDraft = f0 ? JSON.parse(JSON.stringify(f0)) : null; }
   else if(view.name !== 'fnEdit') state.fnEditBase = '';
+  if(!(view.name === 'fnEdit' && view.fid !== 'new')) state.fnEditDraft = null;   // Z14: dropped on leaving the form
   if(view.name !== 'fnDoc'){ state.fnDocText = ''; state.fnDocRead = null; state.fnDocPicks = null; }   // v3.11.28
   if(INV_FLOW.indexOf(view.name) < 0){ state.invText = ''; state.invRead = null; state.invPicks = null; state.invMatchAt = -1; state.invMatchPick = null; state.invVia = ''; state.invEdit = null; }   // v3.11.30
   if(view.name !== 'plPaste' && view.name !== 'plCheck'){ state.plText = ''; state.plRead = null; state.plPicks = null; state.plOpen = {}; }   // v3.11.32
@@ -5243,7 +5247,7 @@ function addonSwitchHTML(key, label, qty, unit, aria){
 
 function renderFunctionEdit(id){
   const isNew = id === 'new';
-  const f = isNew ? Object.assign(blankFunction(), state.fnDraft || {}) : findFunction(id);
+  const f = isNew ? Object.assign(blankFunction(), state.fnDraft || {}) : (state.fnEditDraft || findFunction(id));   // Z14: the form's own copy
   if(!f) return `<div class="empty">Function not found.</div>`;
 
   const tierChips = state.tiers.map(tr =>
@@ -7699,7 +7703,7 @@ function attachHandlers(){
   function readFnDraft(){
     const f = state.view.fid === 'new'
       ? Object.assign(blankFunction(), state.fnDraft || {})
-      : Object.assign({}, findFunction(state.view.fid));
+      : Object.assign({}, state.fnEditDraft || findFunction(state.view.fid));   // Z14: the form's own copy
     const g = id => document.getElementById(id);
     if(g('f-date')) f.date = g('f-date').value || f.date;
     if(g('f-name')) f.name = (g('f-name').value||'').trim();
@@ -7776,7 +7780,7 @@ function attachHandlers(){
 
   function stashFn(f){
     if(state.view.fid === 'new') state.fnDraft = f;
-    else { const cur = findFunction(state.view.fid); if(cur) Object.assign(cur, f); }
+    else state.fnEditDraft = f;   // Z14: kept in the form's own copy until Save (before, written into The Pass's list at once)
     render();
   }
 
@@ -8575,16 +8579,16 @@ if('serviceWorker' in navigator && !ROOM){   // v3.11.4: the Almo tab keeps the 
 }
 </script>
 <!-- v3.11.3: Move my data's rules. A separate file too: if it fails, only Move my data says so. -->
-<script src="move-data.js?v=3.11.83"></script>
+<script src="move-data.js?v=3.11.84"></script>
 <!-- v3.11.28: the function doc reader. A separate file too: if it fails, only "From management's doc" says so. -->
-<script src="function-reader.js?v=3.11.83"></script>
+<script src="function-reader.js?v=3.11.84"></script>
 <!-- v3.11.30: the invoice rules. A separate file too: if it fails, only bringing in an invoice says so. -->
-<script src="invoice-engine.js?v=3.11.83"></script>
+<script src="invoice-engine.js?v=3.11.84"></script>
 <!-- v3.11.31: the supplier readers for a scanned invoice (Aziz's so far). -->
-<script src="invoice-readers.js?v=3.11.83"></script>
+<script src="invoice-readers.js?v=3.11.84"></script>
 <!-- v3.9.0: voice. Separate files, so a fault there can never stop the app itself. -->
-<script src="roster-engine.js?v=3.11.83"></script>
-<script src="voice-brain.js?v=3.11.83"></script>
-<script src="voice.js?v=3.11.83"></script>
+<script src="roster-engine.js?v=3.11.84"></script>
+<script src="voice-brain.js?v=3.11.84"></script>
+<script src="voice.js?v=3.11.84"></script>
 </body>
 </html>
