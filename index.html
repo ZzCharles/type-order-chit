@@ -941,7 +941,7 @@ function categoryChipsHTML(selected){
   `;
 }
 /* Single place the version lives. Update this and the header follows. */
-const APP_VERSION = 'v3.11.84';
+const APP_VERSION = 'v3.11.85';
 
 let state = {
   suppliers: [], staff: [], roster: {}, rosterNext: {}, timesheet: {}, invoices: {},
@@ -1715,6 +1715,18 @@ async function pushFunctions(){
     });
     return res.ok;
   }catch(e){ showToast('No connection. Not saved.'); return false; }
+}
+/* v3.11.85 (Pluto's roadmap Z15, his pick of 1 Dec: "Say which it was"): a functions list sent as it is, and the answer
+   told apart: 'ok'; 'offline' (the request itself failed: no signal); 'refused' (the server answered, but not OK). No
+   toast and no change to state: Save and Delete word their own answer, and keep their list only when it went. */
+async function sendFunctions(list){
+  try{
+    const res = await fetch(API + '/api/functions', {
+      method:'POST', headers: chefHeaders({'Content-Type':'application/json'}),
+      body: JSON.stringify({ functions: list })
+    });
+    return res.ok ? 'ok' : 'refused';
+  }catch(e){ return 'offline'; }
 }
 
 async function pushTiers(){
@@ -7909,22 +7921,23 @@ function attachHandlers(){
           b.disabled = false; b.textContent = 'Save'; return;
         }
       }
-      if(b.dataset.fnSave === 'new'){
-        f.id = 'f'+uid();
-        state.functions.push(f);
-        state.fnDraft = null;
-      } else {
-        /* readFnDraft hands back a copy. Without writing it back, every edit to
-           an existing function was silently discarded on save. */
-        const cur = findFunction(b.dataset.fnSave);
-        if(cur) Object.assign(cur, f);
-        else { state.functions.push(f); }
+      /* v3.11.85 (Pluto's roadmap Z15, his pick "Say which it was"): the list to send is a new one (from the fresh list, or
+         The Pass's own when it couldn't be read), with this function as the form has it (over the saved one, as before);
+         it becomes The Pass's own only when the send went. Before, the function went into The Pass's list first, so a Save
+         that didn't go through still showed as saved, and a new function's draft was dropped: its dishes were lost at the
+         next tap or Save. Now nothing changes until it went: the form, a new function's draft and the saved copy stay. */
+      const isNew = b.dataset.fnSave === 'new';
+      const mine = Object.assign({}, isNew ? {} : findFunction(b.dataset.fnSave) || {}, f, isNew ? { id: 'f'+uid() } : {});
+      const next = (fresh || state.functions).filter(x => x && x.id !== mine.id).concat([mine]);
+      next.forEach(x => (x.courses || []).forEach(c => { c.items = (c.items || []).map(i => normaliseItem(i, c.name)); }));
+      next.sort((a,c)=> a.date < c.date ? -1 : a.date > c.date ? 1 : 0);
+      const sent = await sendFunctions(next);
+      if(sent !== 'ok'){
+        showToast(sent === 'offline' ? 'No connection. Not saved.' : 'Not saved. Try again.');
+        b.disabled = false; b.textContent = 'Save'; return;
       }
-      if(fresh){ const mine = findFunction(f.id) || f; state.functions = fresh.filter(x => x && x.id !== mine.id).concat([mine]); normaliseFunctions(); }
-      state.functions.sort((a,c)=> a.date < c.date ? -1 : a.date > c.date ? 1 : 0);
-      const ok = await pushFunctions();
-      if(!ok){ b.disabled = false; b.textContent = 'Save'; return; }
-      goto({name:'fnView', fid: f.id});
+      state.functions = next; normaliseFunctions();
+      goto({name:'fnView', fid: mine.id});
       showToast('Function saved');
     });
   });
@@ -7935,9 +7948,13 @@ function attachHandlers(){
       if(!f) return;
       if(!confirm('Delete "'+(f.name||'this function')+'"? This cannot be undone.')) return;
       const fresh = await fnFreshList();   // v3.11.42: only this one goes; changes made elsewhere meanwhile stay
-      if(fresh){ state.functions = fresh; normaliseFunctions(); }
-      state.functions = state.functions.filter(x => x.id !== f.id);
-      await pushFunctions();
+      /* v3.11.85 (Z15): the list without it is a new one, and becomes The Pass's own only when the send went. Before, it said
+         "Function deleted" even when the send failed, and the function came back at the next re-read. */
+      const next = (fresh || state.functions).filter(x => x && x.id !== f.id);
+      next.forEach(x => (x.courses || []).forEach(c => { c.items = (c.items || []).map(i => normaliseItem(i, c.name)); }));
+      const went = await sendFunctions(next);
+      if(went !== 'ok'){ showToast(went === 'offline' ? 'No connection. Not deleted.' : 'Not deleted. Try again.'); return; }   // still on the form
+      state.functions = next; normaliseFunctions();
       goto({name:'functions'});
       showToast('Function deleted');
     });
@@ -8579,16 +8596,16 @@ if('serviceWorker' in navigator && !ROOM){   // v3.11.4: the Almo tab keeps the 
 }
 </script>
 <!-- v3.11.3: Move my data's rules. A separate file too: if it fails, only Move my data says so. -->
-<script src="move-data.js?v=3.11.84"></script>
+<script src="move-data.js?v=3.11.85"></script>
 <!-- v3.11.28: the function doc reader. A separate file too: if it fails, only "From management's doc" says so. -->
-<script src="function-reader.js?v=3.11.84"></script>
+<script src="function-reader.js?v=3.11.85"></script>
 <!-- v3.11.30: the invoice rules. A separate file too: if it fails, only bringing in an invoice says so. -->
-<script src="invoice-engine.js?v=3.11.84"></script>
+<script src="invoice-engine.js?v=3.11.85"></script>
 <!-- v3.11.31: the supplier readers for a scanned invoice (Aziz's so far). -->
-<script src="invoice-readers.js?v=3.11.84"></script>
+<script src="invoice-readers.js?v=3.11.85"></script>
 <!-- v3.9.0: voice. Separate files, so a fault there can never stop the app itself. -->
-<script src="roster-engine.js?v=3.11.84"></script>
-<script src="voice-brain.js?v=3.11.84"></script>
-<script src="voice.js?v=3.11.84"></script>
+<script src="roster-engine.js?v=3.11.85"></script>
+<script src="voice-brain.js?v=3.11.85"></script>
+<script src="voice.js?v=3.11.85"></script>
 </body>
 </html>
