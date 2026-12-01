@@ -380,6 +380,9 @@ a.btn-block{display:block;}
 .fni-block:last-of-type{border-bottom:none;}
 .fni-block input,.fni-block select{font-family:inherit;font-size:14px;padding:9px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--ink);min-width:0;}
 .fni-top{display:flex;gap:8px;align-items:center;}
+/* v3.11.83 (Z13): a dish's ▲ ▼, greyed at the ends */
+.fni-mv{background:none;border:none;color:var(--muted);font-size:12px;cursor:pointer;padding:6px 4px;font-family:inherit;flex:none;}
+.fni-mv:disabled{opacity:.3;cursor:default;}
 .fni-label{flex:1;font-weight:600;}
 .fni-rule{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px;}
 .fni-kind{font-size:13px!important;padding:8px 4px!important;flex:0 1 auto;min-width:0;max-width:118px;}
@@ -938,7 +941,7 @@ function categoryChipsHTML(selected){
   `;
 }
 /* Single place the version lives. Update this and the header follows. */
-const APP_VERSION = 'v3.11.82';
+const APP_VERSION = 'v3.11.83';
 
 let state = {
   suppliers: [], staff: [], roster: {}, rosterNext: {}, timesheet: {}, invoices: {},
@@ -5261,10 +5264,16 @@ function renderFunctionEdit(id){
     </div>`).join('');
 
   const courseBlocks = sortCourses(f.courses).map(c => {
+    /* v3.11.83 (Pluto's roadmap Z13, his ask of 1 Dec: "I cant really edit the order the food is being sent"; his picks:
+       both screens, up and down arrows, dishes only): ▲ ▼ move a dish one place in its course, the running order. Greyed
+       at the ends, and for a dish with no name yet (it isn't kept until it has one), counted among the named ones. */
+    const named = (c.items||[]).filter(x => x.label);
     const rows = (c.items||[]).map(i => `
       <div class="fni-block">
         <div class="fni-top">
           <input class="fni-label" data-fi-label="${escapeHtml(i.id)}" value="${escapeHtml(i.label)}" placeholder="Dish name">
+          <button class="fni-mv" data-fi-up="${escapeHtml(i.id)}" aria-label="Move up"${named.indexOf(i) > 0 ? '' : ' disabled'}>&#9650;</button>
+          <button class="fni-mv" data-fi-down="${escapeHtml(i.id)}" aria-label="Move down"${named.indexOf(i) > -1 && named.indexOf(i) < named.length - 1 ? '' : ' disabled'}>&#9660;</button>
           <button class="del-x" data-fi-del="${escapeHtml(i.id)}" aria-label="Remove">&times;</button>
         </div>
         <div class="fni-rule">
@@ -7841,6 +7850,18 @@ function attachHandlers(){
       stashFn(f);
     });
   });
+  // v3.11.83 (Pluto's roadmap Z13): a dish one place up or down in its course (readFnDraft keeps only the named ones)
+  document.querySelectorAll('[data-fi-up],[data-fi-down]').forEach(b => {
+    b.addEventListener('click', ()=>{
+      const id = b.dataset.fiUp || b.dataset.fiDown, by = b.dataset.fiUp ? -1 : 1;
+      const f = readFnDraft();
+      f.courses.forEach(c => {
+        const k = c.items.findIndex(i => i.id === id), j = k + by;
+        if(k > -1 && j >= 0 && j < c.items.length){ const t = c.items[k]; c.items[k] = c.items[j]; c.items[j] = t; }
+      });
+      stashFn(f);
+    });
+  });
   // the add-ons' switches (v3.11.25: the tiramisu too): the number shows when it's on
   ['mezze', 'tira'].forEach(key => {
     const tog = document.getElementById('f-'+key);
@@ -8554,16 +8575,16 @@ if('serviceWorker' in navigator && !ROOM){   // v3.11.4: the Almo tab keeps the 
 }
 </script>
 <!-- v3.11.3: Move my data's rules. A separate file too: if it fails, only Move my data says so. -->
-<script src="move-data.js?v=3.11.82"></script>
+<script src="move-data.js?v=3.11.83"></script>
 <!-- v3.11.28: the function doc reader. A separate file too: if it fails, only "From management's doc" says so. -->
-<script src="function-reader.js?v=3.11.82"></script>
+<script src="function-reader.js?v=3.11.83"></script>
 <!-- v3.11.30: the invoice rules. A separate file too: if it fails, only bringing in an invoice says so. -->
-<script src="invoice-engine.js?v=3.11.82"></script>
+<script src="invoice-engine.js?v=3.11.83"></script>
 <!-- v3.11.31: the supplier readers for a scanned invoice (Aziz's so far). -->
-<script src="invoice-readers.js?v=3.11.82"></script>
+<script src="invoice-readers.js?v=3.11.83"></script>
 <!-- v3.9.0: voice. Separate files, so a fault there can never stop the app itself. -->
-<script src="roster-engine.js?v=3.11.82"></script>
-<script src="voice-brain.js?v=3.11.82"></script>
-<script src="voice.js?v=3.11.82"></script>
+<script src="roster-engine.js?v=3.11.83"></script>
+<script src="voice-brain.js?v=3.11.83"></script>
+<script src="voice.js?v=3.11.83"></script>
 </body>
 </html>
