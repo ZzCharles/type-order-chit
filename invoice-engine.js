@@ -642,7 +642,9 @@
         var rec = currentPrice(mine, sid, r.productId) || historyOf(mine, r.productId, 1)[0].rec, it = items[r.productId] || {};
         if(!(rec.price > 0)) return;
         var weighed = rec.billing === 'weight', pk = rec.pack && rec.pack.amount > 0 ? rec.pack : null, u = String(it.unit || 'each');
-        var soldAs = weighed ? 'kg' : pk ? pk.amount + ' ' + pk.unit + ' pack' : u;
+        // v3.11.82 (found in Z12's build and check, 1 Dec 2026): a pack's price on an item ordered by kg or L whose pack
+        // size isn't known is "a pack" in the text, never "a kg" (it isn't a kilo's price), as the spreadsheet's "/pack"
+        var soldAs = weighed ? 'kg' : pk ? pk.amount + ' ' + pk.unit + ' pack' : MEASURE[u.toLowerCase()] ? 'pack' : u;
         var per = !weighed && pk && rec.perBase != null ? (Math.round(rec.perBase * 100 + 1e-6) / 100).toFixed(2) + '/' + pk.unit : '';
         list.push({ sid: sid, pid: r.productId, supplier: String(supName[sid] || ''), item: String(it.name || ''), soldAs: soldAs, price: round(rec.price, 2), per: per, date: rec.date || '',
           cell: exportCell(rec, u) });
