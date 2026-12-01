@@ -171,6 +171,44 @@ function joinOr(list){
   return list.slice(0, -1).join(', ') + ' or ' + list[list.length - 1];
 }
 
+/* ================= the Almo calendar's new functions (v3.11.80, Pluto's roadmap Z11) =================
+   His report (27 Nov): "functions next week" got "No functions in The Pass next week." with 4 on Pluto's Functions screen,
+   from the Almo calendar, not added here yet. Pluto now hands this room the calendar's new ones with a sentence (contract
+   v1's optional `calendar`), so the function answers count them too. Read only: checked and cut here, never kept, written
+   or sent anywhere. */
+var CAL_MAX = 60;
+/* "17:30" → "5:30pm" (the way The Pass writes a start time; Pluto's almocal.js startSay), '' when there's none */
+function calStart(hhmm){
+  var m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || ''));
+  if(!m || +m[1] > 23 || +m[2] > 59) return '';
+  var h = +m[1], h12 = h % 12 || 12;
+  return h12 + (m[2] === '00' ? '' : ':' + m[2]) + (h >= 12 ? 'pm' : 'am');
+}
+/* the field as handed over → { ok: true, at, list: [{ id, date, name, pax, startTime, kind, cal: true }] }, { ok: false }
+   (linked, never read), or null (none came) */
+function calIn(c){
+  if(!c || typeof c !== 'object') return null;
+  if(c.ok !== true) return { ok: false };
+  var list = (Array.isArray(c.list) ? c.list : []).slice(0, CAL_MAX).map(function(e){
+    if(!e || typeof e !== 'object' || !/^\d{4}-\d{2}-\d{2}$/.test(String(e.date || ''))) return null;
+    return { id: 'cal:' + String(e.id == null ? '' : e.id).slice(0, 120), date: String(e.date), name: String(e.name == null ? '' : e.name).replace(/\s+/g, ' ').trim().slice(0, 80),
+      pax: Math.max(0, Math.min(5000, parseInt(e.pax, 10) || 0)), startTime: calStart(e.start), kind: e.kind === 'catering' ? 'catering' : 'function', cal: true };
+  }).filter(Boolean);
+  return { ok: true, at: Math.max(0, +c.at || 0), list: list };
+}
+/* the same function in The Pass: the same day, and a word of the names in common (an unnamed one on that day counts).
+   Pluto's almocal.js inPass, word for word (Pluto's test-almocal.mjs holds both to one table) */
+var CAL_NOT_A_NAME = { the: 1, and: 1, for: 1, with: 1, function: 1, functions: 1, event: 1, party: 1, catering: 1, birthday: 1, dinner: 1, lunch: 1, pax: 1,
+  xmas: 1, christmas: 1 };
+function calWords(s){
+  return String(s || '').toLowerCase().replace(/['’]s\b/g, '').split(/[^a-z0-9]+/).filter(function(w){ return w.length >= 3 && !CAL_NOT_A_NAME[w] && !/^\d+$/.test(w); });
+}
+function calSame(e, f){
+  if(!e || !f || f.date !== e.date) return false;
+  var mine = calWords(e.name), theirs = calWords(f.name);
+  return !mine.length || !theirs.length || theirs.some(function(w){ return mine.indexOf(w) > -1; });
+}
+
 /* ================= numbers and units ================= */
 
 var SMALL = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
@@ -3613,6 +3651,7 @@ function createRoom(host){
     ['timesheet', 'time sheet', 'my hours'].forEach(put2);   // v3.9.6
     ['roster', 'rostered'].forEach(put2);                    // v3.9.11
     ['function', 'functions'].forEach(put2);                 // v3.11.22: his functions, read by voice
+    ['catering', 'caterings'].forEach(put2);                 // v3.11.80 (Z11): the Almo calendar's catering events
     ['invoice', 'invoices', 'spend', 'spent', 'spending'].forEach(put2);   // v3.11.38: "how much did we spend this week"
     ['cart', 'basket', 'trolley'].forEach(put2);             // v3.11.51: "what's in the cart"
     ['cheaper', 'cheapest'].forEach(put2);                   // v3.11.65 (his log #578: "who has cheaper" got "I can't do that yet")
@@ -5378,7 +5417,7 @@ function createRoom(host){
   function fnName(f){ return String(f.name || '').trim(); }
   /* "Tara's", and a name ending in s: "Tara Cousins'" (v3.11.26, his log: "Tara Cousins\u2019s") */
   function fnPoss(n){ return /s$/i.test(n) ? n + '\u2019' : n + '\u2019s'; }
-  function fnWhose(f){ var n = fnName(f); return n ? fnPoss(n) + ' function' : 'the function'; }
+  function fnWhose(f){ var n = fnName(f), w = f.kind === 'catering' ? ' catering' : ' function'; return n ? fnPoss(n) + w : 'the' + w; }   // v3.11.80: a catering (Z11)
   /* the functions a name in the sentence picks out ("Tara's function"): the first word of each name */
   function fnNamed(c, list){
     var hit = list.filter(function(f){ var w = clean(fnName(f)).split(' ')[0]; return w && w.length >= 3 && new RegExp('\\b' + w + 's?\\b').test(c); });
@@ -5445,6 +5484,102 @@ function createRoom(host){
     return s;
   }
   function fnRecent(){ return fnLast && now() - fnLast.at <= FN_FOLLOW_MS ? fnLast : null; }
+
+  /* ---------- v3.11.80 (Pluto's roadmap Z11; his report of 27 Nov, his picks of 28 Nov): the Almo calendar's new functions,
+     handed over by Pluto with the sentence (calIn, above createRoom), counted with The Pass's own. fnCal: this call's
+     calendar ({ ok, at, list }, { ok: false }, or null when none came); fnPluto: the call came through Pluto. Only then do
+     the calendar's count and his short list apply: in Chrome (mode 'tab') nothing changes. ---------- */
+  var fnCal = null, fnPluto = false;
+  var FN_CATER_W = /\bcaterings?\b/;
+  var CAL_UNREAD = 'I couldn’t check the Almo calendar just now.';
+  var FN_CAL_WRITE = 'That one isn’t in The Pass yet. Add it from Pluto’s Functions screen first.';
+  function fnCalOn(){ return fnPluto && !!fnCal && fnCal.ok === true; }
+  function fnCalLost(){ return fnPluto && !!fnCal && fnCal.ok !== true; }
+  /* a catering question (Pluto only; never an "add …": the order's) */
+  function fnCaterAsk(c){ return fnPluto && FN_CATER_W.test(c) && (FN_ASKS.test(c) || /^caterings?\b/.test(c)); }
+  /* The Pass's functions (from today, in order) with the calendar's new ones in (calSame: the ones it already has are
+     dropped); a Pass function the calendar calls a catering is one */
+  function fnMerge(list, today){
+    if(!fnCalOn()) return list;
+    var cal = fnCal.list.filter(function(e){ return e.date >= today; });
+    var out = list.map(function(f){
+      var m = cal.filter(function(e){ return calSame(e, f); })[0];
+      return m && m.kind === 'catering' && f.kind !== 'catering' ? Object.assign({}, f, { kind: 'catering' }) : f;
+    });
+    cal.forEach(function(e){ if(!list.some(function(f){ return calSame(e, f); })) out.push(e); });
+    return out.sort(function(a, b){ return a.date < b.date ? -1 : a.date > b.date ? 1 : String(a.startTime || '').localeCompare(String(b.startTime || '')); });
+  }
+  /* "The Almo calendar is from 9:30 am." when Pluto's copy of it is over 30 minutes old */
+  function fnCalOld(){ return fnCalOn() && fnCal.at && now() - fnCal.at > 30 * 60000 ? ' The Almo calendar is from ' + fnSince(fnCal.at).replace(/^on /, '') + '.' : ''; }
+  function fnCount(n, kind){ return n + ' ' + (kind === 'catering' ? 'catering event' : 'function') + (n === 1 ? '' : 's'); }
+  /* none, with the Almo calendar read too: "No function on Saturday.", "No catering events this week.", "I can't find that
+     function." (in The Pass alone it's fnNone's "in The Pass") */
+  function fnNoneAll(when, cater){ return 'No ' + (cater ? 'catering event' : 'function') + (when && when.one ? '' : 's') + ' ' + (when ? when.words : 'coming up') + '.'; }
+  var FN_NOT_FOUND_ALL = 'I can’t find that function.';
+  /* a start time as written ("5:30pm", "6 pm", "17:30") → minutes, -1 when it can't be read */
+  function fnMins(s){
+    var t = String(s || '').trim().toLowerCase(), m = /^(\d{1,2})(?:[:.](\d{2}))?\s*([ap])\.?\s*m\.?$/.exec(t);
+    if(m) return +m[1] >= 1 && +m[1] <= 12 && +(m[2] || 0) < 60 ? ((+m[1] % 12) + (m[3] === 'p' ? 12 : 0)) * 60 + +(m[2] || 0) : -1;
+    m = /^(\d{1,2})[:.](\d{2})$/.exec(t);
+    return m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : -1;
+  }
+  function fnHm(mins){ var h = Math.floor(mins / 60), mi = mins % 60; return (h % 12 || 12) + (mi ? ':' + String(mi).padStart(2, '0') : '') + (h < 12 ? ' am' : ' pm'); }
+  /* within the week asked about, a day by its name ("today", "tomorrow", "on Friday") */
+  function fnDayIn(date, today){ var n = Math.round((keyDate(date) - keyDate(today)) / 86400000); return n === 0 ? 'today' : n === 1 ? 'tomorrow' : 'on ' + DAY_FULL[DAY_KEYS[keyDate(date).getDay()]]; }
+  /* one day's kind: "1 function at 6 pm", "2 functions, at 12 pm and 6 pm", "… and 1 with no start time yet" */
+  function fnAtDay(fs, kind){
+    var ms = fs.map(function(f){ return fnMins(f.startTime); }), known = ms.filter(function(x){ return x >= 0; }).sort(function(a, b){ return a - b; });
+    var none = ms.length - known.length, s = fnCount(fs.length, kind);
+    if(!known.length) return s;
+    return s + (fs.length > 1 ? ', at ' : ' at ') + joinAnd(known.map(fnHm)) + (none ? ', and ' + none + ' with no start time yet' : '');
+  }
+  /* a kind over several days: "1 function on Friday, 1 on Saturday and 1 on Sunday"; a lone catering: "Catering event on Saturday" */
+  function fnByDay(fs, kind, today){
+    if(kind === 'catering' && fs.length === 1) return 'Catering event ' + fnDayIn(fs[0].date, today);
+    var days = [];
+    fs.forEach(function(f){ var d = days.filter(function(x){ return x.date === f.date; })[0]; if(d) d.n++; else days.push({ date: f.date, n: 1 }); });
+    return joinAnd(days.map(function(d, i){ return (i ? d.n : fnCount(d.n, kind)) + ' ' + fnDayIn(d.date, today); }));
+  }
+  /* his picks (28 Nov): "Next week you have 3 functions and 1 catering event. 1 function on Friday, 1 on Saturday and 1 on
+     Sunday. Catering event on Saturday. 4 of them aren’t in The Pass yet." One day: the start times take the days' place
+     ("Tomorrow you have 1 function at 6 pm and 1 catering event at 11 am."). The note only when some aren't in The Pass. */
+  function fnShort(inR, w, today){
+    var fs = inR.filter(function(f){ return f.kind !== 'catering'; }), cs = inR.filter(function(f){ return f.kind === 'catering'; });
+    var head = cap(w.words) + ' you have ', s;
+    if(w.one) s = head + [fs.length ? fnAtDay(fs, 'function') : '', cs.length ? fnAtDay(cs, 'catering') : ''].filter(Boolean).join(' and ') + '.';
+    else if(inR.length === 1) s = head + fnCount(1, inR[0].kind) + ', ' + fnDayIn(inR[0].date, today) + '.';
+    else {
+      s = head + [fs.length ? fnCount(fs.length, 'function') : '', cs.length ? fnCount(cs.length, 'catering') : ''].filter(Boolean).join(' and ') + '.';
+      if(fs.length) s += ' ' + cap(fnByDay(fs, 'function', today)) + '.';
+      if(cs.length) s += ' ' + cap(fnByDay(cs, 'catering', today)) + '.';
+    }
+    var k = inR.filter(function(f){ return f.cal; }).length;
+    if(k) s += ' ' + (k === 1 && inR.length === 1 ? 'It isn’t' : k === 1 ? '1 of them isn’t' : k + ' of them aren’t') + ' in The Pass yet.';
+    return s;
+  }
+  /* one only on the Almo calendar: its day, time and people as the calendar has them; what The Pass would know (menu,
+     dietary, add-ons, dishes) is said not to be here yet */
+  var FN_CAL_HAVE = { tier: 'menu', diet: 'dietary', addons: 'add-ons', mezze: 'add-ons', tiramisu: 'add-ons', portion: 'dishes' };
+  function fnCalSentence(kind, f, today, dated){
+    if(kind === 'time' || kind === 'day' || kind === 'pax') return fnSentence(kind, f, today, dated);
+    if(FN_CAL_HAVE[kind]) return cap(fnWhose(f)) + ' ' + fnOn(f.date, today, dated) + ' isn’t in The Pass yet, so I don’t have its ' + FN_CAL_HAVE[kind] + '.';
+    return cap(fnWhose(f)) + ', ' + fnOn(f.date, today, true) + (fnDetails(f) ? ': ' + fnDetails(f) : '') + '. It isn’t in The Pass yet, so there’s no menu or dietary.';
+  }
+  /* a change by voice meant for one only on the Almo calendar (named, on its day, or the one just talked about): it isn't
+     here yet, so it's never guessed onto another */
+  function fnCalTarget(c, list, today){
+    var when = fnWhen(c, today);
+    if(fnNamed(c, list)) return false;
+    // the one just talked about was the calendar's (even if this sentence came without the calendar)
+    var r = fnRecent();
+    if(!when && r && r.ids && r.ids.length === 1 && /^cal:/.test(r.ids[0])) return true;
+    if(!fnCalOn()) return false;
+    var cal = fnMerge(list, today).filter(function(f){ return f.cal; });
+    if(!cal.length) return false;
+    if(fnNamed(c, cal)) return true;
+    var inW = function(f){ return f.date >= when.from && f.date <= when.to; };
+    return !!when && !list.some(inW) && cal.some(inW);
+  }
 
   /* v3.11.22 (his ask, 23 Oct: "within the tiers there are set amount of dishes we send x plates of
      polenta per x people. I want pluto to auto calculate that and then it be editable"). The plates
@@ -5524,6 +5659,7 @@ function createRoom(host){
     try{ got = await host.functions(); }catch(e){ got = null; }
     if(!got || !got.ok || got.stale) return cant(FN_WHY[(got && got.why) || 'server'] || FN_WHY.server, 'fn portion ' + ((got && got.why) || 'failed'));
     var list = (got.functions || []).filter(function(f){ return f && f.date >= today; });
+    if(fnCalTarget(c, list, today)) return cant(FN_CAL_WRITE, 'fn portion calendar');   // v3.11.80 (Z11): only on the Almo calendar
     var when = fnWhen(c, today), named = fnNamed(c, list), p = fnPortion && now() - fnPortion.at <= FN_FOLLOW_MS ? fnPortion : null;
     var fs2 = named || (when ? list.filter(function(f){ return f.date >= when.from && f.date <= when.to; }) : null);
     var f = fs2 && fs2.length === 1 ? fs2[0] : !fs2 && p ? list.filter(function(x){ return x.id === p.fid; })[0] : null;
@@ -5764,6 +5900,7 @@ function createRoom(host){
     if(!got || !got.ok || got.stale) return cant(FN_WHY[(got && got.why) || 'server'] || FN_WHY.server, 'fn detail ' + ((got && got.why) || 'failed'));
     var list = (got.functions || []).filter(function(f){ return f && f.date >= today; })
       .sort(function(a, b){ return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+    if(!opt.fid && fnCalTarget(c, list, today)) return cant(FN_CAL_WRITE, 'fn detail calendar');   // v3.11.80 (Z11): only on the Almo calendar
     var f = fnPick(c, list, today, opt.fid || (focus && focus.fid));
     if(f === 'many') return cant('Which function? Say its name or its day.', 'fn detail which');
     if(f === 'none') return cant(list.length ? FN_NOT_FOUND : fnNone(), 'fn detail none');   // v3.11.71: "in The Pass"
@@ -6603,7 +6740,7 @@ function createRoom(host){
     // v3.11.43: without "plates", only when nothing else is named (his log: "can you add three boxes of mozzarella to the
     // ordering", just after the polenta, is the order's)
     if((FN_WORD.test(c) || pr) && fnNumIn(c) != null && (FN_CHANGE.test(c) || FN_WRITE.test(c)) && (FN_PLATES.test(c) || (pr && !fnForeign(c, fnPortion.own))) && !/^(how|what|whats|which)\b/.test(c)) return 'portion';
-    if(FN_WORD.test(c)){
+    if(FN_WORD.test(c) || fnCaterAsk(c)){   // v3.11.80 (Z11): and a catering question, through Pluto
       if(/\bwho\b|\bwhos\b/.test(c) && /\b(working|rostered|on|doing)\b/.test(c)) return null;
       if(FN_WRITE.test(c) && !FN_ASKS.test(c)) return 'write';
       return 'ask';
@@ -6632,13 +6769,21 @@ function createRoom(host){
     if(!got || !got.ok) return cant(got && got.why === 'key' ? 'I can\u2019t check the functions: The Pass needs its chef key.' : 'I couldn\u2019t check the functions just now.', 'fn ' + ((got && got.why) || 'failed'));
     var list = (got.functions || []).filter(function(f){ return f && /^\d{4}-\d{2}-\d{2}$/.test(f.date || '') && f.date >= today; })
       .sort(function(a, b){ return a.date < b.date ? -1 : a.date > b.date ? 1 : String(a.startTime || '').localeCompare(String(b.startTime || '')); });
+    // v3.11.80 (Z11): through Pluto, the Almo calendar's new ones in (fnMerge); a catering question: the caterings only
+    list = fnMerge(list, today);
+    var onlyCater = fnCalOn() && FN_CATER_W.test(c) && !FN_WORD.test(c);
+    if(onlyCater) list = list.filter(function(f){ return f.kind === 'catering'; });
     var stale = got.stale && got.at ? ' This is from ' + fnSince(got.at) + '.' : '';
     var kind = follow ? follow.kind : fnKind(c), when = fnWhen(c, today), named = follow ? null : fnNamed(c, list);
     var say, log;
-    function done(s, l, sel){
+    /* counted: an answer that counts or finds them, so it says when the Almo calendar couldn't be checked, or is old
+       (v3.11.80, Z11); the log has the calendar's count only, never a name */
+    function done(s, l, sel, counted){
       // v3.11.26: and their dishes, so "and how many calamari" right after is theirs
       fnLast = { at: now(), kind: kind, ids: (sel || []).map(function(f){ return f.id; }), dishes: [].concat.apply([], (sel || []).map(function(f){ return fnItems(f).map(function(i){ return i.label; }); })) };
-      return ans('answer', { say: [s + stale], log: 'fn ' + l + (got.stale ? ' (kept)' : '') });
+      var cl = counted ? (fnCalLost() ? ' ' + CAL_UNREAD : fnCalOld()) : '';
+      var cn = fnCalOn() ? ' (calendar ' + (sel || []).filter(function(f){ return f.cal; }).length + ')' : fnCalLost() ? ' (calendar unread)' : '';
+      return ans('answer', { say: [s + stale + cl], log: 'fn ' + l + (got.stale ? ' (kept)' : '') + cn });
     }
     // v3.11.26 (his log: "any more functions after that" repeated this week's): the ones after the function just talked about
     var prev = fnRecent();
@@ -6646,26 +6791,30 @@ function createRoom(host){
       var bf = list.filter(function(f){ return prev.ids.indexOf(f.id) > -1; }).sort(function(a, b){ return a.date < b.date ? -1 : 1; }).pop();
       if(bf){
         var later = list.filter(function(f){ return f.date > bf.date; }), base = fnWhose(bf) + ' ' + fnOn(bf.date, today);
-        if(!later.length) return done('No functions in The Pass after ' + base + ' yet.', 'after none', [bf]);   // v3.11.71
+        if(!later.length) return done((fnCalOn() ? 'No functions after ' : 'No functions in The Pass after ') + base + ' yet.', 'after none', [bf], true);   // v3.11.71; v3.11.80: both counted
         var al = later.slice(0, FN_SAY_MAX).map(function(f){ return fnLine(f, today, true); }), am = later.length - al.length;
-        return done('After ' + base + ': ' + (al.length > 1 ? al.slice(0, -1).join('; ') + '; and ' + al[al.length - 1] : al[0]) + (am ? '; and ' + am + ' more' : '') + '.', 'after ' + later.length, later);
+        return done('After ' + base + ': ' + (al.length > 1 ? al.slice(0, -1).join('; ') + '; and ' + al[al.length - 1] : al[0]) + (am ? '; and ' + am + ' more' : '') + '.', 'after ' + later.length, later, true);
       }
     }
     if(kind === 'list' && !named){
       var single = /\bnext function\b|\bthe next one\b/.test(c) && !when;
       if(single){
-        if(!list.length) return done(fnNone(), 'next none');   // v3.11.71
-        var f0 = list[0];
-        return done('The next function is ' + (fnName(f0) ? fnPoss(fnName(f0)) + ', ' : '') + fnOn(f0.date, today, true) + (fnDetails(f0) ? ': ' + fnDetails(f0) : '') + '.', 'next', [f0]);
+        if(!list.length) return done(fnCalOn() ? 'You have no ' + (onlyCater ? 'catering events' : 'functions') + ' coming up.' : fnNone(), 'next none', [], true);   // v3.11.71; v3.11.80: both read
+        var f0 = list[0], nm0 = fnName(f0);
+        // v3.11.80 (Z11): a catering said as one; one only on the Almo calendar said so
+        var s0 = f0.kind === 'catering' ? 'The next one is ' + (nm0 ? fnPoss(nm0) + ' catering, ' : 'a catering event, ') : 'The next function is ' + (nm0 ? fnPoss(nm0) + ', ' : '');
+        return done(s0 + fnOn(f0.date, today, true) + (fnDetails(f0) ? ': ' + fnDetails(f0) : '') + '.' + (f0.cal ? ' It isn’t in The Pass yet.' : ''), 'next', [f0], true);
       }
       var w = when || { from: today, to: addDays(mondayOf(today), 6), words: 'this week' };
       var inR = list.filter(function(f){ return f.date >= w.from && f.date <= w.to; });
       if(!inR.length){
         var after = list.filter(function(f){ return f.date > w.to; })[0];
-        say = fnNone(w);   // v3.11.71
-        if(after) say += ' The next one is ' + fnOn(after.date, today, true) + (fnName(after) ? ', ' + fnName(after) : '') + '.';
-        return done(say, 'list none', after ? [after] : []);
+        // v3.11.71: "in The Pass"; v3.11.80 (Z11): with the Almo calendar read too, none is none
+        say = fnCalOn() ? cap(w.words) + ' you have no ' + (onlyCater ? 'catering events' : 'functions') + '.' : fnNone(w);
+        if(after) say += ' The next one is ' + fnOn(after.date, today, true) + (fnName(after) ? ', ' + fnName(after) : '') + '.' + (after.cal ? ' It isn’t in The Pass yet.' : '');
+        return done(say, 'list none', after ? [after] : [], true);
       }
+      if(fnPluto) return done(fnShort(inR, w, today), 'list ' + inR.length, inR, true);   // v3.11.80 (Z11): his short list, through Pluto
       var lines = inR.slice(0, FN_SAY_MAX).map(function(f){ return fnLine(f, today, false); });
       var more = inR.length - lines.length;
       var countSay = inR.length === 1 ? 'One function ' : (['Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'][inR.length - 2] || String(inR.length)) + ' functions ';
@@ -6680,9 +6829,10 @@ function createRoom(host){
         : (function(r){ var ids = follow && follow.ids ? follow.ids : r && r.ids.length === 1 && /\b(that|this|the same) function\b/.test(c) ? r.ids : null; var x = ids ? list.filter(function(f){ return ids.indexOf(f.id) > -1; }) : []; return x.length ? x : list.slice(0, 1); })(prev);
       var withDish = pf.filter(function(f){ return fnDishIn(c, f).length; });
       if(kind === 'portion' || withDish.length){
-        if(!pf.length) return done(named ? FN_NOT_FOUND : fnNone(when), 'portion none');   // v3.11.71
+        if(!pf.length) return done(fnCalOn() ? (named ? FN_NOT_FOUND_ALL : fnNoneAll(when, onlyCater)) : named ? FN_NOT_FOUND : fnNone(when), 'portion none', [], true);   // v3.11.71; v3.11.80: both read
         var outs = [];
         pf.slice(0, 2).forEach(function(f){
+          if(f.cal){ outs.push(fnCalSentence('portion', f, today)); return; }   // v3.11.80 (Z11): its dishes aren't here yet
           var items = fnItems(f), ds = fnDishIn(c, f);
           if(!items.length){ outs.push(cap(fnWhose(f)) + ' ' + fnOn(f.date, today) + ' has no dishes yet.'); return; }
           if(ds.length){
@@ -6707,11 +6857,12 @@ function createRoom(host){
     if(!sel && when) sel = list.filter(function(f){ return f.date >= when.from && f.date <= when.to; });
     if(!sel) sel = list.length ? [list[0]] : [];
     if(!sel.length){
-      if(named || /\b[a-z]+s function\b/.test(c) && !when) return done(FN_NOT_FOUND, kind + ' unknown');   // v3.11.71
-      return done(fnNone(when), kind + ' none');
+      if(named || /\b[a-z]+s function\b/.test(c) && !when) return done(fnCalOn() ? FN_NOT_FOUND_ALL : FN_NOT_FOUND, kind + ' unknown', [], true);   // v3.11.71
+      return done(fnCalOn() ? fnNoneAll(when, onlyCater) : fnNone(when), kind + ' none', [], true);   // v3.11.80 (Z11): both read
     }
     var dated = !!(when && when.one && /^on the /.test(when.words));
-    return done(sel.slice(0, FN_SAY_MAX).map(function(f){ return fnSentence(kind, f, today, dated); }).join(' '), kind + ' ' + sel.length, sel);
+    // v3.11.80 (Z11): one only on the Almo calendar: what the calendar has, the rest "isn't in The Pass yet"
+    return done(sel.slice(0, FN_SAY_MAX).map(function(f){ return f.cal ? fnCalSentence(kind, f, today, dated) : fnSentence(kind, f, today, dated); }).join(' '), kind + ' ' + sel.length, sel, !!when);
   }
 
   /* ---------- the contract's functions ---------- */
@@ -6742,6 +6893,8 @@ function createRoom(host){
     req = req || {};
     if(req.text) req = Object.assign({}, req, { text: heardFix(req.text) });   // v3.11.1: "beef means", "cran ski"
     var mode = req.mode === 'tab' ? 'tab' : 'pluto';
+    fnPluto = mode === 'pluto';                        // v3.11.80 (Z11): through Pluto, with the Almo calendar's new functions
+    fnCal = fnPluto ? calIn(req.calendar) : null;
     var otherBefore = rbOther;
     rbOther = true;   // until the roster answers this one itself
     var lastR = lastRead;   // v3.11.1: the list read just before, for "is there more?"
@@ -7126,12 +7279,13 @@ function createRoom(host){
 }
 
 return {
-  version: 'v3.11.79',
+  version: 'v3.11.80',
   parseClock: parseClock, clockMin: clockMin, timeSay: timeSay, hoursSay: hoursSay, serviceDate: serviceDate, tsIntent: tsIntent, rosterIntent: rosterIntent,
   rosterTime: rbTime, rosterClauses: rbClauses, heardFix: heardFix,
   clean: clean, toks: toks, stem: stem, readNumber: readNumber, readQty: readQty, numbersIn: numbersIn, teenTen: teenTen,
   parse: parse, catalogue: catalogue, findItems: findItems, isClose: isClose, yesNo: yesNo,
   amount: amount, itemSay: itemSay, supSay: supSay, sound: sound,
-  createRoom: createRoom
+  createRoom: createRoom,
+  calIn: calIn, calSame: calSame   // v3.11.80 (Z11): for Pluto's test that holds calSame to almocal.js's inPass
 };
 });
