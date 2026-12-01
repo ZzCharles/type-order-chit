@@ -941,7 +941,7 @@ function categoryChipsHTML(selected){
   `;
 }
 /* Single place the version lives. Update this and the header follows. */
-const APP_VERSION = 'v3.11.85';
+const APP_VERSION = 'v3.11.86';
 
 let state = {
   suppliers: [], staff: [], roster: {}, rosterNext: {}, timesheet: {}, invoices: {},
@@ -1718,15 +1718,20 @@ async function pushFunctions(){
 }
 /* v3.11.85 (Pluto's roadmap Z15, his pick of 1 Dec: "Say which it was"): a functions list sent as it is, and the answer
    told apart: 'ok'; 'offline' (the request itself failed: no signal); 'refused' (the server answered, but not OK). No
-   toast and no change to state: Save and Delete word their own answer, and keep their list only when it went. */
+   toast and no change to state: Save and Delete word their own answer, and keep their list only when it went.
+   v3.11.86 (Pluto's roadmap Z16, his pick "Just not sure"): a request can reach the server and its answer be lost on a
+   weak signal, so a failed request is 'offline' only when the phone was offline before it was sent (it never left);
+   online then, it's 'unsure' (it may have landed). The phone's flag is read before the send: after a failure it may
+   already be off, which is the very case this tells apart. */
 async function sendFunctions(list){
+  const wasOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
   try{
     const res = await fetch(API + '/api/functions', {
       method:'POST', headers: chefHeaders({'Content-Type':'application/json'}),
       body: JSON.stringify({ functions: list })
     });
     return res.ok ? 'ok' : 'refused';
-  }catch(e){ return 'offline'; }
+  }catch(e){ return wasOffline ? 'offline' : 'unsure'; }
 }
 
 async function pushTiers(){
@@ -3551,11 +3556,11 @@ function goto(view){
   if(view.name !== state.view.name && (view.name === 'recipeImport' || state.view.name === 'recipeImport')){ state.importPreview = null; state.importRaw = ''; }
   if(!(view.name === 'fnEdit' && view.fid === 'new')){ state.fnDraft = null; state.fnFromDoc = false; }
   // v3.11.42: the function as it was when its form opened, so Save can tell if it was changed elsewhere meanwhile
-  if(view.name === 'fnEdit' && view.fid !== 'new' && !(state.view.name === 'fnEdit' && state.view.fid === view.fid)){ state.fnEditBase = fnSig(findFunction(view.fid));
+  if(view.name === 'fnEdit' && view.fid !== 'new' && !(state.view.name === 'fnEdit' && state.view.fid === view.fid)){ state.fnEditBase = fnSig(findFunction(view.fid)); state.fnLastTry = '';
     /* v3.11.84 (Pluto's roadmap Z14): the form works on its own copy of the function, as a new one does (fnDraft): Cancel and
        Back leave the function as saved, and a re-read of the functions while he edits (he left The Pass and came back) loses nothing */
     const f0 = findFunction(view.fid); state.fnEditDraft = f0 ? JSON.parse(JSON.stringify(f0)) : null; }
-  else if(view.name !== 'fnEdit') state.fnEditBase = '';
+  else if(view.name !== 'fnEdit'){ state.fnEditBase = ''; state.fnLastTry = ''; }   // v3.11.86 (Z16): the last try (Save) goes with the form
   if(!(view.name === 'fnEdit' && view.fid !== 'new')) state.fnEditDraft = null;   // Z14: dropped on leaving the form
   if(view.name !== 'fnDoc'){ state.fnDocText = ''; state.fnDocRead = null; state.fnDocPicks = null; }   // v3.11.28
   if(INV_FLOW.indexOf(view.name) < 0){ state.invText = ''; state.invRead = null; state.invPicks = null; state.invMatchAt = -1; state.invMatchPick = null; state.invVia = ''; state.invEdit = null; }   // v3.11.30
@@ -7916,7 +7921,8 @@ function attachHandlers(){
       const fresh = await fnFreshList();
       if(fresh && b.dataset.fnSave !== 'new'){
         const srv = fresh.find(x => x && x.id === b.dataset.fnSave);
-        if(srv && state.fnEditBase && fnSig(srv) !== state.fnEditBase
+        /* v3.11.86 (Z16): not asked when the server holds exactly what this form sent last (a Save whose answer was lost) */
+        if(srv && state.fnEditBase && fnSig(srv) !== state.fnEditBase && fnSig(srv) !== state.fnLastTry
           && !confirm('"' + (srv.name || 'This function') + '" was changed in Pluto or on another phone since you opened it. Save your version over it?')){
           b.disabled = false; b.textContent = 'Save'; return;
         }
@@ -7927,13 +7933,18 @@ function attachHandlers(){
          that didn't go through still showed as saved, and a new function's draft was dropped: its dishes were lost at the
          next tap or Save. Now nothing changes until it went: the form, a new function's draft and the saved copy stay. */
       const isNew = b.dataset.fnSave === 'new';
-      const mine = Object.assign({}, isNew ? {} : findFunction(b.dataset.fnSave) || {}, f, isNew ? { id: 'f'+uid() } : {});
+      /* v3.11.86 (Pluto's roadmap Z16): a new function's id is made at its first try and kept in the form's own copy
+         (fnDraft), so a second try after a lost answer replaces the first on the server instead of adding a copy. Leaving
+         the form drops it with the draft (goto), so the next new function gets its own. */
+      const mine = Object.assign({}, isNew ? {} : findFunction(b.dataset.fnSave) || {}, f, isNew ? { id: f.id || ('f'+uid()) } : {});
+      if(isNew){ if(state.fnDraft) state.fnDraft.id = mine.id; else state.fnDraft = Object.assign(blankFunction(), { id: mine.id }); }
       const next = (fresh || state.functions).filter(x => x && x.id !== mine.id).concat([mine]);
       next.forEach(x => (x.courses || []).forEach(c => { c.items = (c.items || []).map(i => normaliseItem(i, c.name)); }));
       next.sort((a,c)=> a.date < c.date ? -1 : a.date > c.date ? 1 : 0);
+      if(!isNew) state.fnLastTry = fnSig(mine);   // v3.11.86 (Z16): what this form sent last, for the question above
       const sent = await sendFunctions(next);
       if(sent !== 'ok'){
-        showToast(sent === 'offline' ? 'No connection. Not saved.' : 'Not saved. Try again.');
+        showToast(sent === 'offline' ? 'No connection. Not saved.' : sent === 'unsure' ? 'Not sure it saved. Tap Save again.' : 'Not saved. Try again.');
         b.disabled = false; b.textContent = 'Save'; return;
       }
       state.functions = next; normaliseFunctions();
@@ -7953,7 +7964,8 @@ function attachHandlers(){
       const next = (fresh || state.functions).filter(x => x && x.id !== f.id);
       next.forEach(x => (x.courses || []).forEach(c => { c.items = (c.items || []).map(i => normaliseItem(i, c.name)); }));
       const went = await sendFunctions(next);
-      if(went !== 'ok'){ showToast(went === 'offline' ? 'No connection. Not deleted.' : 'Not deleted. Try again.'); return; }   // still on the form
+      // v3.11.86 (Z16): 'unsure' when it was sent online and no answer came; a second Delete is safe (the fresh list no longer has it)
+      if(went !== 'ok'){ showToast(went === 'offline' ? 'No connection. Not deleted.' : went === 'unsure' ? 'Not sure it was deleted. Tap Delete again.' : 'Not deleted. Try again.'); return; }   // still on the form
       state.functions = next; normaliseFunctions();
       goto({name:'functions'});
       showToast('Function deleted');
@@ -8596,16 +8608,16 @@ if('serviceWorker' in navigator && !ROOM){   // v3.11.4: the Almo tab keeps the 
 }
 </script>
 <!-- v3.11.3: Move my data's rules. A separate file too: if it fails, only Move my data says so. -->
-<script src="move-data.js?v=3.11.85"></script>
+<script src="move-data.js?v=3.11.86"></script>
 <!-- v3.11.28: the function doc reader. A separate file too: if it fails, only "From management's doc" says so. -->
-<script src="function-reader.js?v=3.11.85"></script>
+<script src="function-reader.js?v=3.11.86"></script>
 <!-- v3.11.30: the invoice rules. A separate file too: if it fails, only bringing in an invoice says so. -->
-<script src="invoice-engine.js?v=3.11.85"></script>
+<script src="invoice-engine.js?v=3.11.86"></script>
 <!-- v3.11.31: the supplier readers for a scanned invoice (Aziz's so far). -->
-<script src="invoice-readers.js?v=3.11.85"></script>
+<script src="invoice-readers.js?v=3.11.86"></script>
 <!-- v3.9.0: voice. Separate files, so a fault there can never stop the app itself. -->
-<script src="roster-engine.js?v=3.11.85"></script>
-<script src="voice-brain.js?v=3.11.85"></script>
-<script src="voice.js?v=3.11.85"></script>
+<script src="roster-engine.js?v=3.11.86"></script>
+<script src="voice-brain.js?v=3.11.86"></script>
+<script src="voice.js?v=3.11.86"></script>
 </body>
 </html>
