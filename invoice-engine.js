@@ -607,12 +607,28 @@
      Each ticked supplier's current price for every item it has priced (an item approved only once: that price), by the
      item's name. Prices are always before GST: The Pass doesn't know which items carry GST, so it never adds 10%.
      o = { prices, suppliers: [ids, in order], supName: { id: name }, items: { productId: { name, unit } } (an item not in
-     it, a removed one, is left out), today: 'YYYY-MM-DD', dates (default on), names (default on: the supplier's name) }
-     -> { rows: [{ sid, supplier, item, soldAs, price, per, date }], text, csv, count } */
+     it, a removed one, is left out), today: 'YYYY-MM-DD', dates (default on: the text's only, since Z12), names (default
+     on: the supplier's name) }
+     -> { rows: [{ sid, pid, supplier, item, soldAs, price, per, date, cell }], text, csv, count }
+     Z12 (his ask, 1 Dec 2026, "Sn (row number), Product name, then one column per supplier with that supplier's price";
+     his picks the same day; ../Pluto/plans/Z12-price-export-table.md): the spreadsheet is one table. Row 1 "Prices as we
+     receive them · <the day>", then Sn, Product name and a column per supplier with a price in the file (his order; its
+     name, or "Supplier 1", "Supplier 2" … with the names switch off); one row per product, A to Z; each cell the price with
+     what it buys (exportCell); no dates. The text is as v3.11.64. */
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   function dayWords(key, year){ var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key || ''); return m ? (+m[3]) + ' ' + MONTHS[+m[2] - 1] + (year ? ' ' + m[1] : '') : ''; }
   function dollars(v){ return '$' + (Math.round(Math.abs(v) * 100 + 1e-6) / 100).toFixed(2); }   // money() counts cents
   function csvCell(v){ var s = String(v == null ? '' : v); return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
+  /* Z12 (his pick "Price with its size"): "$22.90 /kg" (weighed), "$52.00 (5 kg)" (a pack of known size), "$1.20 each",
+     "$18.50 /box" (the item's unit); an item ordered by kg or L whose pack size isn't known: "$25.00 /pack", a pack's
+     price, never a kg's */
+  function exportCell(rec, unit){
+    var p = dollars(rec.price), pk = rec.pack && rec.pack.amount > 0 ? rec.pack : null, u = String(unit || 'each');
+    if(rec.billing === 'weight') return p + ' /kg';
+    if(pk) return p + ' (' + pk.amount + ' ' + pk.unit + ')';
+    if(MEASURE[u.toLowerCase()]) return p + ' /pack';
+    return u.toLowerCase() === 'each' ? p + ' each' : p + ' /' + u;
+  }
   function priceExport(o){
     o = o || {};
     var prices = o.prices || [], items = o.items || {}, supName = o.supName || {}, dates = o.dates !== false, names = o.names !== false;
@@ -628,7 +644,8 @@
         var weighed = rec.billing === 'weight', pk = rec.pack && rec.pack.amount > 0 ? rec.pack : null, u = String(it.unit || 'each');
         var soldAs = weighed ? 'kg' : pk ? pk.amount + ' ' + pk.unit + ' pack' : u;
         var per = !weighed && pk && rec.perBase != null ? (Math.round(rec.perBase * 100 + 1e-6) / 100).toFixed(2) + '/' + pk.unit : '';
-        list.push({ sid: sid, supplier: String(supName[sid] || ''), item: String(it.name || ''), soldAs: soldAs, price: round(rec.price, 2), per: per, date: rec.date || '' });
+        list.push({ sid: sid, pid: r.productId, supplier: String(supName[sid] || ''), item: String(it.name || ''), soldAs: soldAs, price: round(rec.price, 2), per: per, date: rec.date || '',
+          cell: exportCell(rec, u) });
       });
       list.sort(function(a, b){ return a.item.toLowerCase() < b.item.toLowerCase() ? -1 : a.item.toLowerCase() > b.item.toLowerCase() ? 1 : 0; });
       if(!list.length) return;
@@ -639,9 +656,18 @@
         return x.item + ': ' + dollars(x.price) + ' ' + a + (x.per ? ', $' + x.per : '') + (dates && x.date ? ' (' + dayWords(x.date) + ')' : '');
       })).join('\n'));
     });
-    var cols = (names ? ['Supplier'] : []).concat(['Item', 'Sold as', 'Price before GST', 'Per kg/L/each']).concat(dates ? ['Date'] : []);
-    var lines = [cols.map(csvCell).join(',')].concat(rows.map(function(x){
-      return (names ? [x.supplier] : []).concat([x.item, x.soldAs, x.price.toFixed(2), x.per]).concat(dates ? [x.date] : []).map(csvCell).join(',');
+    // Z12: one table, a row per product and a column per supplier
+    var cols = [], byPid = {}, pids = [];
+    rows.forEach(function(x){
+      if(cols.indexOf(x.sid) < 0) cols.push(x.sid);
+      if(!byPid[x.pid]){ byPid[x.pid] = { item: x.item, cells: {} }; pids.push(x.pid); }
+      byPid[x.pid].cells[x.sid] = x.cell;
+    });
+    pids.sort(function(a, b){ var A = byPid[a].item.toLowerCase(), B = byPid[b].item.toLowerCase(); return A < B ? -1 : A > B ? 1 : a < b ? -1 : a > b ? 1 : 0; });
+    var title = 'Prices as we receive them' + (dayWords(o.today, true) ? ' · ' + dayWords(o.today, true) : '');
+    var head = ['Sn', 'Product name'].concat(cols.map(function(sid, i){ return names && supName[sid] ? String(supName[sid]) : 'Supplier ' + (i + 1); }));
+    var lines = [csvCell(title), head.map(csvCell).join(',')].concat(pids.map(function(pid, i){
+      return [String(i + 1), byPid[pid].item].concat(cols.map(function(sid){ return byPid[pid].cells[sid] || ''; })).map(csvCell).join(',');
     }));
     // a byte-order mark first, so Excel reads the names' letters right
     return { rows: rows, text: blocks.join('\n\n'), csv: '﻿' + lines.join('\r\n') + '\r\n', count: rows.length };

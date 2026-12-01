@@ -938,7 +938,7 @@ function categoryChipsHTML(selected){
   `;
 }
 /* Single place the version lives. Update this and the header follows. */
-const APP_VERSION = 'v3.11.80';
+const APP_VERSION = 'v3.11.81';
 
 let state = {
   suppliers: [], staff: [], roster: {}, rosterNext: {}, timesheet: {}, invoices: {},
@@ -4373,7 +4373,10 @@ function renderInvPrices(){
    too). Always before GST (The Pass doesn't know which items carry GST). Made on this phone (InvoiceEngine.priceExport)
    and handed to the share sheet; nothing is kept or sent anywhere else. The spreadsheet is a CSV file (Excel and Google
    Sheets open it): in the Pluto app through PlutoRoomHost.shareFile (app 1.30+); in Chrome as a shared or downloaded
-   file; in an app without shareFile, the same rows go as text, and it says so. */
+   file; in an app without shareFile, the same rows go as text, and it says so.
+   Z12 (his ask and picks, 1 Dec 2026; ../Pluto/plans/Z12-price-export-table.md): the spreadsheet is one table (Sn, Product
+   name, a column per supplier, each price with what it buys; InvoiceEngine.priceExport), with no dates: the dates switch
+   is the text's only, and its line says so. */
 function dlSuppliers(){
   const prices = invLoad(INV_PRICES_KEY, []), has = {};
   prices.forEach(r => { if(r && r.supplier) has[r.supplier] = 1; });
@@ -4396,7 +4399,7 @@ function dlHTML(){
     : `<div class="dl-go"><button class="btn" data-dl-go="csv">Spreadsheet (${picked.length} suppliers)</button></div>`;
   const later = picked.length && !dlCanFile() ? `<div class="rd-note">In the Pluto app, a spreadsheet needs its next update: until then it goes as text.</div>` : '';
   return `<div class="section-label">Download pricing</div><div class="card tight">${rows}</div>
-    <div class="card tight"><label class="dl-row"><input type="checkbox" data-dl-opt="dates"${d.dates ? ' checked' : ''}><span class="dl-n">Show the dates</span></label><label class="dl-row"><input type="checkbox" data-dl-opt="names"${d.names ? ' checked' : ''}><span class="dl-n">Show the supplier’s name</span></label></div>
+    <div class="card tight"><label class="dl-row"><input type="checkbox" data-dl-opt="dates"${d.dates ? ' checked' : ''}><span class="dl-n">Show the dates (text only)</span></label><label class="dl-row"><input type="checkbox" data-dl-opt="names"${d.names ? ' checked' : ''}><span class="dl-n">Show the supplier’s name</span></label></div>
     ${go}${later}
     <div class="rd-note">Prices are before GST. Made on this phone; you pick where it goes.</div>
     <textarea id="dl-copy" style="display:none" rows="6"></textarea>`;
@@ -8551,16 +8554,16 @@ if('serviceWorker' in navigator && !ROOM){   // v3.11.4: the Almo tab keeps the 
 }
 </script>
 <!-- v3.11.3: Move my data's rules. A separate file too: if it fails, only Move my data says so. -->
-<script src="move-data.js?v=3.11.80"></script>
+<script src="move-data.js?v=3.11.81"></script>
 <!-- v3.11.28: the function doc reader. A separate file too: if it fails, only "From management's doc" says so. -->
-<script src="function-reader.js?v=3.11.80"></script>
+<script src="function-reader.js?v=3.11.81"></script>
 <!-- v3.11.30: the invoice rules. A separate file too: if it fails, only bringing in an invoice says so. -->
-<script src="invoice-engine.js?v=3.11.80"></script>
+<script src="invoice-engine.js?v=3.11.81"></script>
 <!-- v3.11.31: the supplier readers for a scanned invoice (Aziz's so far). -->
-<script src="invoice-readers.js?v=3.11.80"></script>
+<script src="invoice-readers.js?v=3.11.81"></script>
 <!-- v3.9.0: voice. Separate files, so a fault there can never stop the app itself. -->
-<script src="roster-engine.js?v=3.11.80"></script>
-<script src="voice-brain.js?v=3.11.80"></script>
-<script src="voice.js?v=3.11.80"></script>
+<script src="roster-engine.js?v=3.11.81"></script>
+<script src="voice-brain.js?v=3.11.81"></script>
+<script src="voice.js?v=3.11.81"></script>
 </body>
 </html>
