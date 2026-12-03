@@ -402,6 +402,8 @@ a.btn-block{display:block;}
 .fn-once-head{font-size:11px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;color:var(--muted);padding:12px 0 4px;border-top:1px solid #F0EEE4;}
 .extra-row .ing-item{min-width:0;}
 .fn-once{display:inline-block;font-size:10.5px;font-weight:600;color:#7A6E4E;background:#EFE9D5;border-radius:999px;padding:2px 8px;margin-left:4px;vertical-align:1px;}
+/* v3.11.87 (Z17): a function's change waiting on this phone to go */
+.fn-wait{display:inline-block;font-size:11px;font-weight:700;color:#8A5A12;background:#FBEBC9;border-radius:999px;padding:2px 9px;margin-top:5px;}
 .switch-track{position:relative;display:inline-block;}
 .acc-row{display:flex;align-items:center;gap:12px;padding:14px 2px;border-bottom:1px solid #F5F3EA;}
 .acc-row:last-child{border-bottom:none;}
@@ -941,7 +943,7 @@ function categoryChipsHTML(selected){
   `;
 }
 /* Single place the version lives. Update this and the header follows. */
-const APP_VERSION = 'v3.11.86';
+const APP_VERSION = 'v3.11.87';
 
 let state = {
   suppliers: [], staff: [], roster: {}, rosterNext: {}, timesheet: {}, invoices: {},
@@ -1654,6 +1656,7 @@ async function fetchFunctions(){
   }catch(e){
     if(!state.tiers.length) state.tiers = TIER_SEED.slice();
   }
+  fnSendWaiting();   // v3.11.87 (Z17): at start-up and back on screen, after this read (so it never overwrites what went)
 }
 
 /* v3.11.22 (his ask, 23 Oct: Pluto answers "any functions this week", time, day, tier, allergies):
@@ -1734,6 +1737,149 @@ async function sendFunctions(list){
   }catch(e){ return wasOffline ? 'offline' : 'unsure'; }
 }
 
+/* v3.11.87 (Pluto's roadmap Z17, his idea of 2 Dec: "store that update in app's cache memory or somwehre for it to auto
+   fix/update when back online"; his picks by tile, 2 Dec): a function's Save or Delete that couldn't go (no signal, or its
+   answer lost on a weak signal) waits on this phone, one entry per function, and goes by itself when The Pass is on screen
+   and online. state.functions stays exactly the server's list (so pushFunctions, pruneFunctions, Save's own list and Pluto's
+   copy never carry a waiting change); what The Pass shows is that list with the waiting changes laid over it (fnShownList).
+   Every send is the server's newest list with only that one function changed, never an old list pasted over it. Kept under a
+   "the-pass-" key: Move my data doesn't carry it.
+   An entry: { id, kind: 'save' | 'delete', fn (his version, a save), date (a delete's day), base (the server's copy, as
+   fnSig, when he first changed it; '' for a new function), sig (fnSig of his version), sent (fnSig of versions this phone
+   sent whose answer was lost: they may be on the server, and are never taken for a change made elsewhere), at }. */
+const FN_WAIT_KEY = 'the-pass-fn-waiting', FN_WAIT_MAX = 20, FN_WAIT_EVERY = 2 * 60 * 1000;
+function fnWaitWrite(list){
+  try{ if(list.length) localStorage.setItem(FN_WAIT_KEY, JSON.stringify(list)); else localStorage.removeItem(FN_WAIT_KEY); return true; }catch(e){ return false; }
+}
+/* the waiting changes; one for a day before the service day is dropped quietly */
+function fnWaitRead(){
+  let raw = [];
+  try{ const v = JSON.parse(localStorage.getItem(FN_WAIT_KEY) || '[]'); if(Array.isArray(v)) raw = v; }catch(e){}
+  const cut = serviceDateKey();
+  const list = raw.filter(w => w && w.id && (w.kind === 'save' ? !!(w.fn && w.fn.date >= cut) : w.kind === 'delete' && String(w.date || '') >= cut));
+  if(list.length !== raw.length) fnWaitWrite(list);
+  return list;
+}
+function fnWaitFor(id){ return fnWaitRead().find(w => w.id === id) || null; }
+function fnWaitDrop(id){ const list = fnWaitRead(); if(list.some(w => w.id === id)) fnWaitWrite(list.filter(w => w.id !== id)); }
+/* the server's copy (as fnSig) is this phone's own waiting version, or one it sent whose answer was lost */
+function fnWaitMine(id, s){ const w = fnWaitFor(id); return !!w && (s === w.sig || (w.sent || []).indexOf(s) > -1); }
+/* a change that couldn't go, kept to go later. false when it can't wait here: a starter or backup copy (which never sends),
+   20 already waiting, or nothing can be kept; Save and Delete then say Z15/Z16's words. A later change to the same function
+   replaces its entry and keeps the first base. unsure: it was sent and its answer lost, so it may be on the server. */
+function fnWaitPut(f, kind, unsure, base){
+  if(syncHeld() || !f || !f.id) return false;
+  const list = fnWaitRead(), old = list.find(w => w.id === f.id);
+  if(!old && list.length >= FN_WAIT_MAX) return false;
+  const w = { id: f.id, kind, base: old ? old.base : (base || ''), sig: kind === 'save' ? fnSig(f) : '', sent: old && Array.isArray(old.sent) ? old.sent.slice() : [], at: Date.now() };
+  if(kind === 'save') w.fn = JSON.parse(JSON.stringify(f)); else w.date = f.date || '';
+  if(unsure && w.sig && w.sent.indexOf(w.sig) < 0) w.sent.push(w.sig);
+  if(!fnWaitWrite(list.filter(x => x.id !== f.id).concat([w]))) return false;
+  fnWaitArm();
+  return true;
+}
+/* what The Pass shows: the server's list with the waiting changes over it (a waiting save as he left it, a new one added;
+   a waiting delete still shown, tagged, until it goes). Functions, the function's screen and Build Roster's edges read it. */
+function fnShownList(){
+  const ws = fnWaitRead(), list = state.functions || [];
+  if(!ws.length) return list;
+  const saves = {};
+  ws.forEach(w => { if(w.kind === 'save') saves[w.id] = w.fn; });
+  const out = list.map(f => (f && saves[f.id]) || f);
+  ws.forEach(w => { if(w.kind === 'save' && !list.some(f => f && f.id === w.id)) out.push(w.fn); });
+  return out;
+}
+function fnShown(id){ return fnShownList().find(f => f && f.id === id); }
+function fnWaitTagHTML(id){
+  const w = fnWaitFor(id);
+  return w ? `<div><span class="fn-wait">${w.kind === 'delete' ? '⏳ Waiting to delete' : '⏳ Waiting to send'}</span></div>` : '';
+}
+/* The sender: one run at a time; only while The Pass is on screen (Z17's proof: a pop-up asked off screen shows over Pluto's
+   home), never in a room ("a room does nothing on its own") or a starter or backup copy, and only with the chef key. It runs
+   after each read of the functions (start-up, back on screen: fetchFunctions), when the signal comes back (online), and every
+   2 minutes while something waits and The Pass is on screen. A function whose form is open is left to its own Save. */
+let fnSending = false, fnWaitTimer = 0;
+/* v3.11.87 (Z17's check, fix 2): one write of the functions at a time on this phone. While a Save or Delete of a function is
+   on its way (fnWriting), the sender doesn't start (the 2-minute run is set again when the last one ends); a Save or Delete
+   that comes while the sender runs waits for it (fnSendIdle) before its own fresh read. Else, on a slow signal, the later of
+   two sends could land with the list read before the other's and undo it, though both said saved. With nothing running,
+   nothing waits: a Save or Delete goes exactly as before. */
+let fnWriting = 0, fnSendIdle = null, fnSendIdleDone = null;
+async function fnOneWrite(run){
+  fnWriting++;
+  try{ return await run(); }
+  finally{ fnWriting--; if(!fnWriting) fnWaitArm(); }
+}
+function fnWaitArm(){
+  if(fnWaitTimer || ROOM || document.visibilityState !== 'visible' || !fnWaitRead().length) return;
+  fnWaitTimer = setTimeout(() => { fnWaitTimer = 0; fnSendWaiting(); }, FN_WAIT_EVERY);
+}
+async function fnSendWaiting(){
+  if(fnSending || fnWriting || ROOM || syncHeld() || !getChefKey() || document.visibilityState !== 'visible' || !fnWaitRead().length) return;
+  fnSending = true; fnSendIdle = new Promise(r => { fnSendIdleDone = r; });
+  try{
+    for(const id of fnWaitRead().map(w => w.id)){
+      if(fnWriting) break;                                          // check fix 2: a Save or Delete of his is waiting: it goes first
+      if(document.visibilityState !== 'visible') break;             // check fix 3: he left after the last one went: the rest wait
+      let fresh = await fnFreshList();
+      if(!fresh) break;                                             // no answer from the server: later
+      if(document.visibilityState !== 'visible') break;             // check fix 3: he left while it read: nothing goes, it waits
+      const w = fnWaitFor(id);
+      if(!w || (state.view.name === 'fnEdit' && state.view.fid === id)) continue;   // saved, dropped or opened meanwhile
+      const srv = fresh.find(x => x && x.id === id), s = srv ? fnSig(srv) : '';
+      // already there: a lost answer that landed, or a function already gone
+      if(w.kind === 'save' ? (srv && s === w.sig) : !srv){ fnWaitWent(w, fresh); continue; }
+      // the server still holds what his change was made on (or his own lost try): it goes; otherwise he's asked, at once
+      const asIs = srv ? (s === w.base || (w.sent || []).indexOf(s) > -1) : !w.base;
+      if(!asIs){
+        const name = (srv && srv.name) || (w.fn && w.fn.name) || 'This function';
+        const yes = confirm(w.kind === 'save'
+          ? '"' + name + '" was changed in Pluto or on another phone while your change waited. Send yours over it? (Cancel keeps theirs and drops yours.)'
+          : '"' + name + '" was changed in Pluto or on another phone while your delete waited. Delete it anyway? (Cancel keeps it.)');
+        if(!yes){ fnWaitDrop(id); fnWaitShow(fresh); continue; }   // his pick: Cancel keeps theirs and drops his
+        /* check fix 1: he may answer long after the question. His OK is kept (what he saw becomes the base, so a run that
+           can't finish now doesn't ask him again), and the server is read again, so what was added or changed meanwhile
+           in Pluto or on another phone stays: never the list read before the question */
+        w.base = s; fnWaitWrite(fnWaitRead().map(x => x.id === id ? w : x));
+        fresh = await fnFreshList();
+        if(!fresh) break;                                           // no answer now: it goes at the next run, not asked again
+        if(document.visibilityState !== 'visible') break;           // he left while it read again: it waits
+        if(state.view.name === 'fnEdit' && state.view.fid === id) continue;   // he opened it meanwhile: left to its own Save
+        const srv2 = fresh.find(x => x && x.id === id);
+        if((srv2 ? fnSig(srv2) : '') !== s) break;                  // changed again while he looked: asked again next time
+      }
+      let next;
+      if(w.kind === 'save'){
+        next = fresh.filter(x => x && x.id !== id).concat([JSON.parse(JSON.stringify(w.fn))]);
+        next.forEach(x => (x.courses || []).forEach(c => { c.items = (c.items || []).map(i => normaliseItem(i, c.name)); }));
+        next.sort((a,c)=> a.date < c.date ? -1 : a.date > c.date ? 1 : 0);
+      } else {
+        next = fresh.filter(x => x && x.id !== id);
+        next.forEach(x => (x.courses || []).forEach(c => { c.items = (c.items || []).map(i => normaliseItem(i, c.name)); }));
+      }
+      const sent = await sendFunctions(next);
+      if(sent === 'ok'){ fnWaitWent(w, next); continue; }
+      if(sent === 'unsure' && w.sig){ const cur = fnWaitFor(id); if(cur && (cur.sent || []).indexOf(w.sig) < 0){ cur.sent = (cur.sent || []).concat([w.sig]); fnWaitWrite(fnWaitRead().map(x => x.id === id ? cur : x)); } }
+      break;                                                        // no signal, not sure, or refused: kept, tried at the next trigger (never in a loop)
+    }
+  }finally{ fnSending = false; if(fnSendIdleDone){ fnSendIdleDone(); fnSendIdleDone = null; } fnWaitArm(); }
+}
+/* it went (or was found there): dropped, unless he changed it again meanwhile (that change then waits, and what went counts
+   as his own); The Pass's list becomes what went, Pluto's copy too; the words only when nothing of it still waits */
+function fnWaitWent(w, list){
+  const cur = fnWaitFor(w.id), same = !!cur && JSON.stringify(cur) === JSON.stringify(w);
+  if(same) fnWaitDrop(w.id);
+  else if(cur && w.sig && (cur.sent || []).indexOf(w.sig) < 0){ cur.sent = (cur.sent || []).concat([w.sig]); fnWaitWrite(fnWaitRead().map(x => x.id === w.id ? cur : x)); }
+  fnWaitShow(list);
+  if(same) showToast(w.kind === 'save' ? 'Sent. Your change is saved.' : 'Sent. The function is deleted.');
+}
+/* the server's list (as it is now) becomes The Pass's, and the screen shows it (never redrawn over a form being typed in) */
+function fnWaitShow(list){
+  state.functions = list; normaliseFunctions(); keepFunctionsCopy();
+  if(state.view.name === 'rosterBuild') rosterFnEdges();
+  else if(state.view.name === 'functions' || (state.view.name && state.view.name.indexOf('fn') === 0)) bgRender();
+}
+
 async function pushTiers(){
   try{
     const res = await fetch(API + '/api/tiers', {
@@ -1751,7 +1897,7 @@ function findFunction(id){ return state.functions.find(f => f.id === id); }
 const FN_WEEKS = 4;
 function functionWeeks(){
   const today = serviceDateKey(), mon = weekStartKey();
-  const upcoming = state.functions.filter(f => f && f.date >= today)
+  const upcoming = fnShownList().filter(f => f && f.date >= today)   // v3.11.87 (Z17): with this phone's waiting changes
     .sort((a,b)=> a.date < b.date ? -1 : a.date > b.date ? 1 : String(a.startTime||'').localeCompare(String(b.startTime||'')));
   const weeks = [];
   for(let k = 0; k < FN_WEEKS; k++){
@@ -3559,7 +3705,10 @@ function goto(view){
   if(view.name === 'fnEdit' && view.fid !== 'new' && !(state.view.name === 'fnEdit' && state.view.fid === view.fid)){ state.fnEditBase = fnSig(findFunction(view.fid)); state.fnLastTry = '';
     /* v3.11.84 (Pluto's roadmap Z14): the form works on its own copy of the function, as a new one does (fnDraft): Cancel and
        Back leave the function as saved, and a re-read of the functions while he edits (he left The Pass and came back) loses nothing */
-    const f0 = findFunction(view.fid); state.fnEditDraft = f0 ? JSON.parse(JSON.stringify(f0)) : null; }
+    const f0 = findFunction(view.fid); state.fnEditDraft = f0 ? JSON.parse(JSON.stringify(f0)) : null;
+    /* v3.11.87 (Z17): a function with a change waiting on this phone opens as he left it, on the base that change was made on */
+    const w0 = fnWaitFor(view.fid);
+    if(w0){ state.fnEditBase = w0.base; if(w0.kind === 'save') state.fnEditDraft = JSON.parse(JSON.stringify(w0.fn)); } }
   else if(view.name !== 'fnEdit'){ state.fnEditBase = ''; state.fnLastTry = ''; }   // v3.11.86 (Z16): the last try (Save) goes with the form
   if(!(view.name === 'fnEdit' && view.fid !== 'new')) state.fnEditDraft = null;   // Z14: dropped on leaving the form
   if(view.name !== 'fnDoc'){ state.fnDocText = ''; state.fnDocRead = null; state.fnDocPicks = null; }   // v3.11.28
@@ -5089,6 +5238,7 @@ function fnRowHTML(f){
         <div class="fn-main">
           <div class="fn-name">${escapeHtml(f.name || 'Function')}</div>
           <div class="fn-sub">${f.pax} pax${f.tier?' &middot; '+escapeHtml(tierLabel(f.tier)):''}${f.startTime?' &middot; '+escapeHtml(f.startTime):''}</div>
+          ${fnWaitTagHTML(f.id)}
         </div>
         <div class="chev">&rsaquo;</div>
       </div>`;
@@ -5134,7 +5284,7 @@ function tierLabel(id){
 }
 
 function renderFunction(id){
-  const f = findFunction(id);
+  const f = fnShown(id);   // v3.11.87 (Z17): with this phone's waiting change
   if(!f) return `<div class="crumb"><button data-goto="functions">&larr; Functions</button></div><div class="empty">Function not found.</div>`;
 
   // v3.11.25 (his picks, 23 Oct): "Add-ons" where "Mezze" was: the mezze boards, the tiramisu, and one-offs for this function only
@@ -5169,6 +5319,7 @@ function renderFunction(id){
         ${f.tier?`<span class="pill">${escapeHtml(tierLabel(f.tier))}</span>`:''}
         ${f.startTime?`<span class="pill">Starts ${escapeHtml(f.startTime)}</span>`:''}
       </div>
+      ${fnWaitTagHTML(f.id)}
     </div>
     ${diet}
     ${f.notes?`<div class="section-label">Notes</div><div class="card"><div class="rn-text">${escapeHtml(f.notes)}</div></div>`:''}
@@ -6065,7 +6216,7 @@ function renderTimesheet(){
 }
 
 /* Z8 (his #836 and his pick B, 22 Nov): a day of the week shown on Build Roster that has one of The Pass's functions */
-function rosterFnOn(k){ const d = rosterDateOf(rosterWeek, k); return (state.functions||[]).some(f => f && f.date === d); }
+function rosterFnOn(k){ const d = rosterDateOf(rosterWeek, k); return fnShownList().some(f => f && f.date === d); }   // v3.11.87 (Z17): with this phone's waiting changes
 /* Z8: when the functions arrive with Build Roster open, its gold edges are set in place, never by a redraw
    (Build Roster isn't one of the EDIT_VIEWS, so a redraw would close a shift time being picked) */
 function rosterFnEdges(){
@@ -7908,7 +8059,7 @@ function attachHandlers(){
      so they must not trigger a redraw — that is what used to wipe them. */
 
   document.querySelectorAll('[data-fn-save]').forEach(b => {
-    b.addEventListener('click', async ()=>{
+    b.addEventListener('click', () => fnOneWrite(async ()=>{   // v3.11.87 (Z17's check, fix 2): one write at a time on this phone
       const f = readFnDraft();
       f.extras = fnExtras(f);   // v3.11.25: a one-off with no name isn't kept
       if(!f.date){ showToast('Pick a date'); return; }
@@ -7916,13 +8067,15 @@ function attachHandlers(){
       const low = tiraLowAsk(+f.tiramisu || 0, +f.pax || 0);   // v3.11.36
       if(low && !confirm(low)) return;
       b.disabled = true; b.textContent = 'Saving…';
+      if(fnSending) await fnSendIdle;   // v3.11.87 (Z17's check, fix 2): a waiting change on its way lands first; then the read below has it
       /* v3.11.42: the list read afresh first, so only this function changes; and if this function itself was changed
          elsewhere since its form opened (Pluto, another phone, the voice), he's asked before his version goes over it */
       const fresh = await fnFreshList();
       if(fresh && b.dataset.fnSave !== 'new'){
         const srv = fresh.find(x => x && x.id === b.dataset.fnSave);
         /* v3.11.86 (Z16): not asked when the server holds exactly what this form sent last (a Save whose answer was lost) */
-        if(srv && state.fnEditBase && fnSig(srv) !== state.fnEditBase && fnSig(srv) !== state.fnLastTry
+        /* v3.11.87 (Z17): nor when it holds this phone's own waiting version, or one it sent whose answer was lost */
+        if(srv && state.fnEditBase && fnSig(srv) !== state.fnEditBase && fnSig(srv) !== state.fnLastTry && !fnWaitMine(b.dataset.fnSave, fnSig(srv))
           && !confirm('"' + (srv.name || 'This function') + '" was changed in Pluto or on another phone since you opened it. Save your version over it?')){
           b.disabled = false; b.textContent = 'Save'; return;
         }
@@ -7943,33 +8096,50 @@ function attachHandlers(){
       next.sort((a,c)=> a.date < c.date ? -1 : a.date > c.date ? 1 : 0);
       if(!isNew) state.fnLastTry = fnSig(mine);   // v3.11.86 (Z16): what this form sent last, for the question above
       const sent = await sendFunctions(next);
+      /* v3.11.87 (Pluto's roadmap Z17, his picks of 2 Dec): no signal, or the answer lost: his version waits on this phone and
+         goes by itself (fnSendWaiting), and he lands on the function as after a Save that went. Not in a starter or backup
+         copy (nothing could send it from there): Z15's and Z16's words stay. */
+      if((sent === 'offline' || sent === 'unsure') && fnWaitPut(mine, 'save', sent === 'unsure', isNew ? '' : state.fnEditBase)){
+        goto({name:'fnView', fid: mine.id});
+        showToast(sent === 'offline' ? "No signal. Saved on this phone. It sends when you're back online." : "Not sure it saved. It'll check and finish by itself.");
+        return;
+      }
       if(sent !== 'ok'){
         showToast(sent === 'offline' ? 'No connection. Not saved.' : sent === 'unsure' ? 'Not sure it saved. Tap Save again.' : 'Not saved. Try again.');
         b.disabled = false; b.textContent = 'Save'; return;
       }
+      fnWaitDrop(mine.id);   // v3.11.87 (Z17): a Save that went drops this function's waiting change
       state.functions = next; normaliseFunctions();
       goto({name:'fnView', fid: mine.id});
       showToast('Function saved');
-    });
+    }));
   });
 
   document.querySelectorAll('[data-fn-del]').forEach(b => {
-    b.addEventListener('click', async ()=>{
-      const f = findFunction(b.dataset.fnDel);
+    b.addEventListener('click', () => fnOneWrite(async ()=>{   // v3.11.87 (Z17's check, fix 2): one write at a time on this phone
+      const f = findFunction(b.dataset.fnDel) || fnShown(b.dataset.fnDel);   // v3.11.87 (Z17): a new function still waiting too
       if(!f) return;
       if(!confirm('Delete "'+(f.name||'this function')+'"? This cannot be undone.')) return;
+      if(fnSending) await fnSendIdle;   // v3.11.87 (Z17's check, fix 2): a waiting change on its way lands first; then the read below has it
       const fresh = await fnFreshList();   // v3.11.42: only this one goes; changes made elsewhere meanwhile stay
       /* v3.11.85 (Z15): the list without it is a new one, and becomes The Pass's own only when the send went. Before, it said
          "Function deleted" even when the send failed, and the function came back at the next re-read. */
       const next = (fresh || state.functions).filter(x => x && x.id !== f.id);
       next.forEach(x => (x.courses || []).forEach(c => { c.items = (c.items || []).map(i => normaliseItem(i, c.name)); }));
       const went = await sendFunctions(next);
+      // v3.11.87 (Z17): no signal, or the answer lost: the delete waits on this phone and goes by itself; he lands on Functions
+      if((went === 'offline' || went === 'unsure') && fnWaitPut(f, 'delete', went === 'unsure', state.fnEditBase)){
+        goto({name:'functions'});
+        showToast(went === 'offline' ? "No signal. It deletes when you're back online." : "Not sure it was deleted. It'll check and finish by itself.");
+        return;
+      }
       // v3.11.86 (Z16): 'unsure' when it was sent online and no answer came; a second Delete is safe (the fresh list no longer has it)
       if(went !== 'ok'){ showToast(went === 'offline' ? 'No connection. Not deleted.' : went === 'unsure' ? 'Not sure it was deleted. Tap Delete again.' : 'Not deleted. Try again.'); return; }   // still on the form
+      fnWaitDrop(f.id);   // v3.11.87 (Z17): a Delete that went drops this function's waiting change
       state.functions = next; normaliseFunctions();
       goto({name:'functions'});
       showToast('Function deleted');
-    });
+    }));
   });
 
   // ---- Menu tiers ----
@@ -8600,6 +8770,8 @@ document.addEventListener('visibilitychange', ()=>{
   refreshFromServer();
   checkForUpdate();   // v3.11.15: the app's tab only
 });
+/* v3.11.87 (Z17): the signal back: a function's change waiting on this phone goes (only while on screen; never in a room) */
+window.addEventListener('online', ()=>{ if(!ROOM) fnSendWaiting(); });
 
 if('serviceWorker' in navigator && !ROOM){   // v3.11.4: the Almo tab keeps the offline copy, not the room
   window.addEventListener('load', ()=>{
@@ -8608,16 +8780,16 @@ if('serviceWorker' in navigator && !ROOM){   // v3.11.4: the Almo tab keeps the 
 }
 </script>
 <!-- v3.11.3: Move my data's rules. A separate file too: if it fails, only Move my data says so. -->
-<script src="move-data.js?v=3.11.86"></script>
+<script src="move-data.js?v=3.11.87"></script>
 <!-- v3.11.28: the function doc reader. A separate file too: if it fails, only "From management's doc" says so. -->
-<script src="function-reader.js?v=3.11.86"></script>
+<script src="function-reader.js?v=3.11.87"></script>
 <!-- v3.11.30: the invoice rules. A separate file too: if it fails, only bringing in an invoice says so. -->
-<script src="invoice-engine.js?v=3.11.86"></script>
+<script src="invoice-engine.js?v=3.11.87"></script>
 <!-- v3.11.31: the supplier readers for a scanned invoice (Aziz's so far). -->
-<script src="invoice-readers.js?v=3.11.86"></script>
+<script src="invoice-readers.js?v=3.11.87"></script>
 <!-- v3.9.0: voice. Separate files, so a fault there can never stop the app itself. -->
-<script src="roster-engine.js?v=3.11.86"></script>
-<script src="voice-brain.js?v=3.11.86"></script>
-<script src="voice.js?v=3.11.86"></script>
+<script src="roster-engine.js?v=3.11.87"></script>
+<script src="voice-brain.js?v=3.11.87"></script>
+<script src="voice.js?v=3.11.87"></script>
 </body>
 </html>
